@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Install Gimbal OS
+Comment=Install Gimbal OS on this computer
+Exec=gimbal-installer
+Icon=system-software-install
+Terminal=false
+Categories=System;
+Keywords=install;installer;setup;disk;
+StartupNotify=true

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "gi-ui"
+description = "Gimbal Installer: the GTK4 + libadwaita app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "gimbal-installer"
+path = "src/main.rs"
+
+[dependencies]
+gi-core.workspace = true
+gtk.workspace = true
+adw.workspace = true
+gio.workspace = true
+serde_json.workspace = true

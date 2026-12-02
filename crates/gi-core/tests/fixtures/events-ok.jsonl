@@ -1,0 +1,30 @@
+{"type":"notice","message":"The install log is /tmp/gimbal-install-20261202T193510Z.log."}
+{"type":"stage","id":"check","title":"Checking the computer","state":"started"}
+{"type":"progress","fraction":0.005,"detail":null}
+{"type":"notice","message":"Installing Gimbal OS d175be0 (2026-12-02) from GitHub. This ISO has 1f135a3."}
+{"type":"progress","fraction":0.02,"detail":null}
+{"type":"stage","id":"check","state":"finished"}
+{"type":"point_of_no_return"}
+{"type":"stage","id":"disk","title":"Preparing the disk","state":"started"}
+{"type":"log","line":"mkfs.fat 4.2 (2021-01-31)"}
+{"type":"progress","fraction":0.03,"detail":null}
+{"type":"progress","fraction":0.08,"detail":null}
+{"type":"stage","id":"disk","state":"finished"}
+{"type":"stage","id":"download","title":"Downloading Gimbal OS","state":"started"}
+{"type":"progress","fraction":0.15,"detail":null}
+{"type":"log","line":"copying path '/nix/store/aaaa-glibc-2.42' from 'https://cache.nixos.org'..."}
+{"type":"progress","fraction":0.43,"detail":null}
+{"type":"progress","fraction":0.52,"detail":"Building Gimbal Text"}
+{"type":"progress","fraction":0.8,"detail":null}
+{"type":"progress","fraction":0.9,"detail":null}
+{"type":"stage","id":"download","state":"finished"}
+{"type":"stage","id":"install","title":"Installing Gimbal OS","state":"started"}
+{"type":"progress","fraction":0.96,"detail":null}
+{"type":"stage","id":"install","state":"finished"}
+{"type":"stage","id":"account","title":"Setting up your account","state":"started"}
+{"type":"progress","fraction":0.98,"detail":null}
+{"type":"stage","id":"account","state":"finished"}
+{"type":"stage","id":"finish","title":"Finishing up","state":"started"}
+{"type":"progress","fraction":1,"detail":null}
+{"type":"stage","id":"finish","state":"finished"}
+{"type":"done","ok":true,"log":"/tmp/gimbal-install-20261202T193510Z.log"}

@@ -1,0 +1,33 @@
+{
+  "interface": 1,
+  "iso_rev": "1f135a3f2c3d4e5f60718293a4b5c6d7e8f90123",
+  "root": true,
+  "os_needs_root": false,
+  "uefi": true,
+  "ram_gib": 8,
+  "swap_gib": {"laptop": 8, "desktop": 8},
+  "profile": {"suggested": "laptop", "hardware": "framework-13-7040-amd"},
+  "network": {
+    "cache_nixos_org": true,
+    "github": {"reachable": true, "rev": "d175be05db7b60bdabd597049cc4d61580964bef", "date": "2026-12-02T22:30:00Z",
+               "interface": 1, "will_install": true, "fallback_reason": null}
+  },
+  "disks": [
+    {"path": "/dev/sda", "by_id": "/dev/disk/by-id/usb-SanDisk_Ultra_1234", "model": "SanDisk Ultra", "serial": "1234",
+     "size_bytes": 32015679488, "removable": true, "read_only": false, "installer_media": true, "mounted": true,
+     "fits": {"laptop": false, "desktop": false}, "usable": false,
+     "reason": "This is the USB stick Gimbal OS is running from.",
+     "partitions": [{"path": "/dev/sda1", "size_bytes": 2000000000, "fstype": "iso9660", "label": "nixos-26.11", "os": null}]},
+    {"path": "/dev/nvme0n1", "by_id": "/dev/disk/by-id/nvme-Samsung_SSD_990_PRO_1TB_S6Z1NJ0W123456", "model": "Samsung SSD 990 PRO 1TB", "serial": "S6Z1NJ0W123456",
+     "size_bytes": 1000204886016, "removable": false, "read_only": false, "installer_media": false, "mounted": false,
+     "fits": {"laptop": true, "desktop": true}, "usable": true, "reason": null,
+     "partitions": [
+       {"path": "/dev/nvme0n1p1", "size_bytes": 104857600, "fstype": "vfat", "label": "SYSTEM", "os": "Windows"},
+       {"path": "/dev/nvme0n1p2", "size_bytes": 999000000000, "fstype": "ntfs", "label": "Windows", "os": null}
+     ]},
+    {"path": "/dev/sdb", "by_id": null, "model": "Generic Flash", "serial": null,
+     "size_bytes": 16000000000, "removable": false, "read_only": false, "installer_media": false, "mounted": false,
+     "fits": {"laptop": false, "desktop": false}, "usable": false,
+     "reason": "This disk is too small. Gimbal OS needs at least 33 GiB.", "partitions": []}
+  ]
+}

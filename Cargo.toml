@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+license = "GPL-3.0-or-later"
+publish = false
+repository = "https://github.com/Kcanady21/gimbal-installer"
+
+[workspace.dependencies]
+# The same gtk-rs releases as Gimbal Text and Gimbal Files.
+gtk = { package = "gtk4", version = "=0.11.5", features = ["v4_22"] }
+adw = { package = "libadwaita", version = "=0.9.2", features = ["v1_9"] }
+gio = { version = "=0.22.11", features = ["v2_80"] }
+# serde 1.0.229 and serde_json 1.0.151 (MIT OR Apache-2.0) read
+# `gimbal-install probe --json` and its event stream, and write the answers
+# file and the secrets line.
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"
+# async-channel 2.5.0 (MIT/Apache-2.0) carries the backend's events into the
+# GTK main loop.
+async-channel = "=2.5.0"
+gi-core = { path = "crates/gi-core" }
+
+[profile.release]
+lto = "thin"

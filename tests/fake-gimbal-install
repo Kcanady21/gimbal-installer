@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A stand-in for gimbal-install in Gimbal Installer's tests. It replays
+# recorded output and touches nothing.
+#   probe --json            prints $FAKE_PROBE (default: the gi-core fixture)
+#   run --answers F --confirm-erase D --events
+#                           reads the secrets line, then replays $FAKE_EVENTS
+#                           one line every $FAKE_DELAY seconds. A "cancel" line
+#                           on stdin ends it with a cancelled done event.
+#                           FAKE_RESULT=fail ends with a no-network failure.
+#                           FAKE_RECORD=prefix saves the answers, secrets line
+#                           and confirm-erase disk for the test to check.
+set -u
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+fixtures=$here/../crates/gi-core/tests/fixtures
+case "${1:-}" in
+  probe)
+    cat "${FAKE_PROBE:-$fixtures/probe.json}"
+    ;;
+  run)
+    shift
+    answers= confirm=
+    while (($#)); do
+      case "$1" in
+        --answers) answers=$2; shift 2 ;;
+        --confirm-erase) confirm=$2; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    IFS= read -r secrets
+    if [[ -n ${FAKE_RECORD:-} ]]; then
+      cp "$answers" "$FAKE_RECORD.answers"
+      printf '%s\n' "$secrets" > "$FAKE_RECORD.secrets"
+      printf '%s\n' "$confirm" > "$FAKE_RECORD.confirm"
+    fi
+    flag=$(mktemp -u /tmp/gimbal-installer-fake-cancel.XXXXXX)
+    # A background job's stdin is /dev/null unless redirected, so hand it the
+    # real stdin on fd 3 (install.sh does the same with fd 4).
+    exec 3<&0
+    ( while IFS= read -r line <&3; do [[ $line == cancel ]] && : > "$flag"; done ) &
+    while IFS= read -r event; do
+      if [[ -e $flag ]]; then
+        rm -f "$flag"
+        echo '{"type":"done","ok":false,"code":"cancelled","message":"The install was cancelled. Nothing on the disk was changed.","log":"/tmp/fake.log"}'
+        exit 1
+      fi
+      if [[ ${FAKE_RESULT:-ok} == fail && $event == *'"type":"done"'* ]]; then
+        echo '{"type":"done","ok":false,"code":"no-network","message":"Gimbal OS needs the internet to install. Connect to a network, then try again.","log":"/tmp/fake.log"}'
+        exit 1
+      fi
+      printf '%s\n' "$event"
+      sleep "${FAKE_DELAY:-0.01}"
+    done < "${FAKE_EVENTS:-$fixtures/events-ok.jsonl}"
+    ;;
+  *) echo "fake gimbal-install: unknown command" >&2; exit 2 ;;
+esac
