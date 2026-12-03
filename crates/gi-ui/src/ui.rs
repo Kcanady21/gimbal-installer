@@ -633,6 +633,15 @@ fn set_live_layout(ui: &Ui) {
     if !enabled {
         return;
     }
+    // Keep the choice across Mango's config reloads (see LIVE_KEYBOARD_CONF);
+    // setoption below applies it right away.
+    if let Err(err) = gi_core::backend::write_live_keyboard_conf(
+        &glib::user_config_dir(),
+        &layout.layout,
+        &layout.variant,
+    ) {
+        eprintln!("gimbal-installer: couldn't save the live layout: {err}");
+    }
     // mmsg needs the Mango instance; the autostarted app may not have it.
     let signature = gi_core::backend::mango_signature();
     glib::spawn_future_local(async move {

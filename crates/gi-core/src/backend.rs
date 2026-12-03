@@ -101,6 +101,58 @@ pub fn mango_layout_commands(layout: &str, variant: &str) -> [Vec<String>; 2] {
     ]
 }
 
+/// The file, under the config folder, that the live session's Mango config
+/// sources last (gimbal-nix `desktop/mango.nix`, live USB only). Mango
+/// reloads its config whenever one of its files changes (the display plugin
+/// saving `monitors.conf`, Noctalia rewriting its colours), and a reload goes
+/// back to the config's layout. With the choice in this file, a reload keeps
+/// it.
+pub const LIVE_KEYBOARD_CONF: &str = "mango/live-keyboard.conf";
+
+/// The contents of [`LIVE_KEYBOARD_CONF`], or `None` for a name that isn't a
+/// plain XKB name. No variant line when the variant is empty: Mango refuses
+/// `key=` with no value (src/config/load.c `parse_config_line`), and a reload
+/// starts from no variant.
+pub fn live_keyboard_conf(layout: &str, variant: &str) -> Option<String> {
+    let plain = |s: &str| {
+        s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ','))
+    };
+    if layout.is_empty() || !plain(layout) || !plain(variant) {
+        return None;
+    }
+    let mut text = format!(
+        "# Written by Gimbal Installer: the layout chosen in the live session.\n\
+         xkb_rules_layout={layout}\n"
+    );
+    if !variant.is_empty() {
+        text.push_str(&format!("xkb_rules_variant={variant}\n"));
+    }
+    Some(text)
+}
+
+/// Writes [`LIVE_KEYBOARD_CONF`] under `config_dir`, through a temporary
+/// file and a rename so Mango never reads half a file.
+pub fn write_live_keyboard_conf(
+    config_dir: &std::path::Path,
+    layout: &str,
+    variant: &str,
+) -> std::io::Result<()> {
+    let Some(text) = live_keyboard_conf(layout, variant) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a plain XKB layout name",
+        ));
+    };
+    let path = config_dir.join(LIVE_KEYBOARD_CONF);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("conf.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)
+}
+
 /// The Mango instance `mmsg` talks to. `mmsg` reads only
 /// MANGO_INSTANCE_SIGNATURE, which an app started by a systemd user service
 /// (the live USB's autostart) doesn't have, so fall back to Mango's socket in
@@ -143,6 +195,39 @@ mod tests {
             ["dispatch", "setoption,xkb_rules_variant,nodeadkeys"]
         );
         assert_eq!(&l[1..], ["dispatch", "setoption,xkb_rules_layout,de"]);
+    }
+
+    #[test]
+    fn the_live_keyboard_file_holds_the_layout_and_any_variant() {
+        assert_eq!(
+            live_keyboard_conf("us", "workman").unwrap(),
+            "# Written by Gimbal Installer: the layout chosen in the live session.\n\
+             xkb_rules_layout=us\nxkb_rules_variant=workman\n"
+        );
+        let plain = live_keyboard_conf("us", "").unwrap();
+        assert!(plain.ends_with("xkb_rules_layout=us\n"));
+        assert!(!plain.contains("variant"));
+        assert!(live_keyboard_conf("", "x").is_none());
+        assert!(live_keyboard_conf("us\nexec=x", "").is_none());
+        assert!(live_keyboard_conf("us", "a b").is_none());
+    }
+
+    #[test]
+    fn the_live_keyboard_file_is_written_and_replaced() {
+        let dir = std::env::temp_dir().join(format!("gi-live-kb-{}", std::process::id()));
+        write_live_keyboard_conf(&dir, "us", "workman").unwrap();
+        let path = dir.join(LIVE_KEYBOARD_CONF);
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("variant=workman")
+        );
+        write_live_keyboard_conf(&dir, "de", "").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("layout=de") && !text.contains("variant"));
+        assert!(!path.with_extension("conf.tmp").exists());
+        assert!(write_live_keyboard_conf(&dir, "us;x", "").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
