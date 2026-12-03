@@ -402,6 +402,12 @@ fn a_wrong_wifi_password_says_so_and_the_right_one_connects() {
     settle("the wrong password", || {
         ui.wifi_note.label().contains("Check the password")
     });
+    settle("the list refresh after it", || !ui.model.borrow().scanning);
+    assert!(
+        ui.wifi_note.label().contains("Check the password"),
+        "the refresh keeps the error: {}",
+        ui.wifi_note.label()
+    );
 
     wifi_rows(&ui)[0].emit_by_name::<()>("activated", &[]);
     let (dialog, entry) = password_dialog(&ui);

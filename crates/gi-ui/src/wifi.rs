@@ -39,8 +39,12 @@ const DEVICE_TYPE_WIFI: u32 = 2;
 const ACTIVATED: u32 = 2;
 const DEACTIVATING: u32 = 3;
 const DEACTIVATED: u32 = 4;
+/// NM_DEVICE_STATE_IP_CONFIG: past authentication, so the password was
+/// right; the device is waiting for an address.
+const DEVICE_IP_CONFIG: u32 = 70;
 /// How long a connection may take before the page gives up on it.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(40);
+/// NetworkManager's own DHCP timeout is 45 s.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The password the fake accepts.
 pub const FAKE_PASSWORD: &str = "correct horse";
@@ -281,15 +285,34 @@ pub async fn connect(source: &Source, network: &Network, password: &str) -> Resu
             let saved = reply.child_value(0).str().unwrap_or("/").to_string();
             let active = reply.child_value(1).str().unwrap_or("/").to_string();
             let start = std::time::Instant::now();
+            // The furthest the card got: once it is getting an address, the
+            // password was right and a failure is the network's.
+            let mut furthest = 0;
             let outcome = loop {
                 glib::timeout_future(Duration::from_millis(500)).await;
+                if let Ok(Some(state)) = get(&bus, &dev, DEVICE, "State")
+                    .await
+                    .map(|v| v.get::<u32>())
+                {
+                    furthest = furthest.max(state);
+                }
+                let failure = || {
+                    if furthest >= DEVICE_IP_CONFIG {
+                        format!(
+                            "“{}” took the password but didn't give this computer an address. Try again, or choose another network.",
+                            network.name
+                        )
+                    } else {
+                        failed()
+                    }
+                };
                 match get(&bus, &active, ACTIVE, "State")
                     .await
                     .map(|v| v.get::<u32>())
                 {
                     Ok(Some(ACTIVATED)) => break Ok(()),
-                    Ok(Some(DEACTIVATING | DEACTIVATED)) | Err(_) => break Err(failed()),
-                    _ if start.elapsed() > CONNECT_TIMEOUT => break Err(failed()),
+                    Ok(Some(DEACTIVATING | DEACTIVATED)) | Err(_) => break Err(failure()),
+                    _ if start.elapsed() > CONNECT_TIMEOUT => break Err(failure()),
                     _ => {}
                 }
             };

@@ -46,6 +46,9 @@ pub struct Model {
     pub networks: Vec<Network>,
     pub scanning: bool,
     pub connecting: bool,
+    /// Why the last Wi-Fi attempt failed, shown until the next attempt or
+    /// "Scan again" (the list refresh after a failure must not hide it).
+    pub wifi_error: Option<String>,
     pub install: Option<Install>,
     pub state: InstallState,
     pub username_edited: bool,
@@ -567,6 +570,7 @@ pub fn build(app: &adw::Application, backend: Backend) -> Rc<Ui> {
             networks: Vec::new(),
             scanning: false,
             connecting: false,
+            wifi_error: None,
             install: None,
             state: InstallState::default(),
             username_edited: false,
@@ -593,7 +597,10 @@ fn connect(ui: &Rc<Ui>) {
     let u = ui.clone();
     ui.recheck.connect_clicked(move |_| start_probe(&u));
     let u = ui.clone();
-    ui.rescan.connect_clicked(move |_| start_scan(&u, true));
+    ui.rescan.connect_clicked(move |_| {
+        u.model.borrow_mut().wifi_error = None;
+        start_scan(&u, true);
+    });
     let u = ui.clone();
     ui.wifi_on.connect_clicked(move |_| {
         let u = u.clone();
@@ -1326,6 +1333,8 @@ fn fill_wifi(ui: &Rc<Ui>, scan: wifi::Scan) {
         "This computer has no Wi-Fi. Plug in a network cable, then check again.".to_string()
     } else if scan.networks.is_empty() {
         "No Wi-Fi networks found. Scan again, or plug in a network cable.".to_string()
+    } else if let Some(e) = ui.model.borrow().wifi_error.clone() {
+        e
     } else {
         "Choose a network.".to_string()
     };
@@ -1357,6 +1366,7 @@ fn fill_wifi(ui: &Rc<Ui>, scan: wifi::Scan) {
 }
 
 fn choose_network(ui: &Rc<Ui>, network: &Network) {
+    ui.model.borrow_mut().wifi_error = None;
     if !network.security.needs_password() {
         join_network(ui, network.clone(), String::new());
         return;
@@ -1431,6 +1441,7 @@ fn join_network(ui: &Rc<Ui>, network: Network, password: String) {
             }
             Err(e) => {
                 u.wifi_note.set_label(&e);
+                u.model.borrow_mut().wifi_error = Some(e);
                 start_scan(&u, false);
             }
         }
