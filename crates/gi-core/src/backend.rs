@@ -101,6 +101,33 @@ pub fn mango_layout_commands(layout: &str, variant: &str) -> [Vec<String>; 2] {
     ]
 }
 
+/// The Mango instance `mmsg` talks to. `mmsg` reads only
+/// MANGO_INSTANCE_SIGNATURE, which an app started by a systemd user service
+/// (the live USB's autostart) doesn't have, so fall back to Mango's socket in
+/// the runtime folder: `mango-<pid>.sock`, the newest if there are several.
+pub fn mango_signature() -> Option<String> {
+    if let Ok(sig) = std::env::var("MANGO_INSTANCE_SIGNATURE")
+        && !sig.is_empty()
+    {
+        return Some(sig);
+    }
+    let runtime = std::env::var("XDG_RUNTIME_DIR").ok()?;
+    find_mango_socket(std::path::Path::new(&runtime))
+}
+
+pub fn find_mango_socket(dir: &std::path::Path) -> Option<String> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            name.starts_with("mango-") && name.ends_with(".sock")
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .max_by_key(|(time, _)| *time)
+        .map(|(_, path)| path.to_string_lossy().into_owned())
+}
+
 /// What the app writes on stdin after the secrets line to cancel.
 pub const CANCEL_LINE: &str = "cancel\n";
 
@@ -116,6 +143,22 @@ mod tests {
             ["dispatch", "setoption,xkb_rules_variant,nodeadkeys"]
         );
         assert_eq!(&l[1..], ["dispatch", "setoption,xkb_rules_layout,de"]);
+    }
+
+    #[test]
+    fn the_newest_mango_socket_is_found() {
+        let dir = std::env::temp_dir().join(format!("gi-mango-sock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(find_mango_socket(&dir), None);
+        std::fs::write(dir.join("mango-10.sock"), "").unwrap();
+        std::fs::write(dir.join("wayland-0"), "").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(dir.join("mango-20.sock"), "").unwrap();
+        assert_eq!(
+            find_mango_socket(&dir),
+            Some(dir.join("mango-20.sock").to_string_lossy().into_owned())
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

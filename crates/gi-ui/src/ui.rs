@@ -633,13 +633,18 @@ fn set_live_layout(ui: &Ui) {
     if !enabled {
         return;
     }
+    // mmsg needs the Mango instance; the autostarted app may not have it.
+    let signature = gi_core::backend::mango_signature();
     glib::spawn_future_local(async move {
         for argv in gi_core::backend::mango_layout_commands(&layout.layout, &layout.variant) {
             let args: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
-            if let Ok(p) = gio::Subprocess::newv(
-                &args,
+            let launcher = gio::SubprocessLauncher::new(
                 gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
-            ) {
+            );
+            if let Some(sig) = &signature {
+                launcher.setenv("MANGO_INSTANCE_SIGNATURE", sig, true);
+            }
+            if let Ok(p) = launcher.spawn(&args) {
                 let _ = p.wait_future().await;
             }
         }
