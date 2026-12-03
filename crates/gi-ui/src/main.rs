@@ -5,6 +5,7 @@
 
 mod runner;
 mod ui;
+mod wifi;
 
 use adw::prelude::*;
 use gi_core::backend::Backend;

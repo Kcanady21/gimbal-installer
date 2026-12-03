@@ -51,6 +51,7 @@ fn fake(dir: &Path, env: &[(&str, &str)]) -> Backend {
         program: path.to_string_lossy().into(),
         pkexec: false,
         set_live_layout: false,
+        fake_wifi: None,
     }
 }
 
@@ -304,6 +305,129 @@ fn offline_shows_the_internet_page() {
     assert_eq!(page(&ui), "network");
     assert!(!ui.next.is_sensitive());
     assert_eq!(ui.problem.label(), "Connect to the internet first.");
+}
+
+/// Offline, with these fake Wi-Fi networks (gi-ui `wifi.rs`), on the
+/// Internet page.
+fn offline_with_wifi(name: &str, networks: &str) -> (Rc<Ui>, PathBuf) {
+    let dir = scratch(name);
+    let probe = std::fs::read_to_string(repo().join("crates/gi-core/tests/fixtures/probe.json"))
+        .unwrap()
+        .replace("\"cache_nixos_org\": true", "\"cache_nixos_org\": false");
+    let probe_path = dir.join("probe.json");
+    std::fs::write(&probe_path, probe).unwrap();
+    let wifi_path = dir.join("wifi");
+    std::fs::write(&wifi_path, networks).unwrap();
+    let mut backend = fake(&dir, &[("FAKE_PROBE", &probe_path.to_string_lossy())]);
+    backend.fake_wifi = Some(wifi_path.to_string_lossy().into());
+    let ui = window(backend);
+    ui.install_button.emit_clicked();
+    next(&ui);
+    assert_eq!(page(&ui), "network");
+    settle("the Wi-Fi list", || !ui.model.borrow().scanning);
+    (ui, wifi_path)
+}
+
+fn wifi_rows(ui: &Ui) -> Vec<adw::ActionRow> {
+    let mut rows = Vec::new();
+    let mut child = ui.wifi_list.first_child();
+    while let Some(c) = child {
+        child = c.next_sibling();
+        rows.push(c.downcast::<adw::ActionRow>().unwrap());
+    }
+    rows
+}
+
+#[gtk::test]
+fn the_internet_page_lists_wifi_networks_strongest_first() {
+    let (ui, _) = offline_with_wifi(
+        "wifi-list",
+        "Neighbour|20|psk|0\nHome|80|psk|0\nCafe|60|open|0\nWork|90|enterprise|0\n",
+    );
+    assert!(ui.wifi_list.is_visible());
+    let rows = wifi_rows(&ui);
+    let names: Vec<String> = rows.iter().map(|r| r.title().to_string()).collect();
+    assert_eq!(names, ["Work", "Home", "Cafe", "Neighbour"]);
+    assert_eq!(rows[1].subtitle().unwrap(), "Needs a password");
+    assert!(
+        !rows[0].is_activatable(),
+        "enterprise Wi-Fi goes through the top bar"
+    );
+    assert_eq!(ui.wifi_note.label(), "Choose a network.");
+}
+
+#[gtk::test]
+fn joining_an_open_network_checks_the_internet_again() {
+    let (ui, _) = offline_with_wifi("wifi-open", "Cafe|60|open|0\n");
+    wifi_rows(&ui)[0].emit_by_name::<()>("activated", &[]);
+    assert_eq!(ui.wifi_note.label(), "Connecting to “Cafe”…");
+    // The fake probe stays offline, so the page says the Wi-Fi is up but the
+    // internet isn't yet.
+    settle("the probe after connecting", || {
+        ui.wifi_note.label().contains("isn't reachable yet")
+    });
+    assert_eq!(page(&ui), "network");
+}
+
+#[gtk::test]
+fn a_wrong_wifi_password_says_so_and_the_right_one_connects() {
+    let (ui, _) = offline_with_wifi("wifi-psk", "Home|80|psk|0\n");
+    let password_dialog = |ui: &Ui| {
+        let dialog = ui
+            .wifi_dialog
+            .borrow()
+            .clone()
+            .expect("the password dialog");
+        let entry = dialog
+            .extra_child()
+            .unwrap()
+            .downcast::<gtk::ListBox>()
+            .unwrap()
+            .row_at_index(0)
+            .unwrap()
+            .downcast::<adw::PasswordEntryRow>()
+            .unwrap();
+        (dialog, entry)
+    };
+
+    wifi_rows(&ui)[0].emit_by_name::<()>("activated", &[]);
+    let (dialog, entry) = password_dialog(&ui);
+    assert_eq!(dialog.heading().unwrap(), "Connect to “Home”");
+    entry.set_text("short");
+    assert!(!dialog.is_response_enabled("connect"), "under 8 characters");
+    entry.set_text("wrong password");
+    assert!(dialog.is_response_enabled("connect"));
+    dialog.emit_by_name::<()>("response", &[&"connect"]);
+    assert_eq!(entry.text(), "", "the password isn't kept in the dialog");
+    settle("the wrong password", || {
+        ui.wifi_note.label().contains("Check the password")
+    });
+
+    wifi_rows(&ui)[0].emit_by_name::<()>("activated", &[]);
+    let (dialog, entry) = password_dialog(&ui);
+    entry.set_text(crate::wifi::FAKE_PASSWORD);
+    dialog.emit_by_name::<()>("response", &[&"connect"]);
+    settle("the right password", || {
+        ui.wifi_note.label().contains("Connected to “Home”")
+    });
+}
+
+#[gtk::test]
+fn wifi_that_is_off_can_be_turned_on() {
+    let (ui, _) = offline_with_wifi("wifi-off", "radio-off\n");
+    assert_eq!(ui.wifi_note.label(), "Wi-Fi is off.");
+    assert!(ui.wifi_on.is_visible() && !ui.wifi_list.is_visible());
+    ui.wifi_on.emit_clicked();
+    settle("Wi-Fi turned on", || ui.wifi_list.is_visible());
+    assert_eq!(wifi_rows(&ui)[0].title(), "Cafe");
+    assert!(!ui.wifi_on.is_visible());
+}
+
+#[gtk::test]
+fn no_wifi_card_points_at_the_cable() {
+    let (ui, _) = offline_with_wifi("wifi-none", "no-device\n");
+    assert!(ui.wifi_note.label().contains("no Wi-Fi"));
+    assert!(!ui.rescan.is_visible() && ui.recheck.is_visible());
 }
 
 #[gtk::test]

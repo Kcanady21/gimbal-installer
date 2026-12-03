@@ -20,6 +20,10 @@ pub struct Backend {
     /// the password is typed with the layout the installed system will use.
     /// Off for the tests' fake backend.
     pub set_live_layout: bool,
+    /// GIMBAL_INSTALLER_FAKE_WIFI: a file of fake Wi-Fi networks for the
+    /// Internet page (gi-ui `wifi.rs`). Without it, the real installer talks
+    /// to NetworkManager and a fake backend has no Wi-Fi at all.
+    pub fake_wifi: Option<String>,
 }
 
 /// NixOS's setuid wrapper first, then whatever `pkexec` is on PATH.
@@ -39,6 +43,9 @@ impl Backend {
                 program,
                 pkexec: false,
                 set_live_layout: false,
+                fake_wifi: std::env::var("GIMBAL_INSTALLER_FAKE_WIFI")
+                    .ok()
+                    .filter(|p| !p.is_empty()),
             },
             _ => Backend {
                 program: std::env::var("GIMBAL_INSTALL")
@@ -47,6 +54,7 @@ impl Backend {
                     .unwrap_or_else(|| "gimbal-install".into()),
                 pkexec: true,
                 set_live_layout: true,
+                fake_wifi: None,
             },
         }
     }
@@ -252,6 +260,7 @@ mod tests {
             program: "gimbal-install".into(),
             pkexec: true,
             set_live_layout: false,
+            fake_wifi: None,
         };
         assert_eq!(
             real.probe_argv(),
@@ -274,6 +283,7 @@ mod tests {
             program: "/t/fake".into(),
             pkexec: false,
             set_live_layout: false,
+            fake_wifi: None,
         };
         assert_eq!(fake.probe_argv(), ["/t/fake", "probe", "--json"]);
     }

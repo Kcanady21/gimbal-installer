@@ -13,3 +13,4 @@ pub mod lists;
 pub mod probe;
 pub mod strength;
 pub mod summary;
+pub mod wifi;

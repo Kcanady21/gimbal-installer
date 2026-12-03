@@ -15,9 +15,11 @@ use gi_core::lists::{self, Layout};
 use gi_core::probe::{Disk, Probe};
 use gi_core::strength;
 use gi_core::summary;
+use gi_core::wifi::{self as wifi_core, Network};
 use gtk::{gio, glib};
 
 use crate::runner::{self, Install};
+use crate::wifi;
 
 pub const PAGES: [&str; 9] = [
     "welcome",
@@ -39,6 +41,11 @@ pub struct Model {
     pub timezones: Vec<String>,
     pub locales: Vec<String>,
     pub disk_choices: Vec<Disk>,
+    /// Where the Internet page's Wi-Fi list comes from.
+    pub wifi: wifi::Source,
+    pub networks: Vec<Network>,
+    pub scanning: bool,
+    pub connecting: bool,
     pub install: Option<Install>,
     pub state: InstallState,
     pub username_edited: bool,
@@ -57,8 +64,14 @@ pub struct Ui {
     pub try_button: gtk::Button,
     pub install_button: gtk::Button,
     pub keyboard: adw::ComboRow,
-    pub network_status: adw::StatusPage,
+    pub wifi_note: gtk::Label,
+    pub wifi_list: gtk::ListBox,
+    pub rescan: gtk::Button,
+    pub wifi_on: gtk::Button,
     pub recheck: gtk::Button,
+    pub probe_note: gtk::Label,
+    /// The open Wi-Fi password dialog, if any (the tests answer it).
+    pub wifi_dialog: RefCell<Option<adw::AlertDialog>>,
     pub disks: gtk::ListBox,
     pub disk_checks: RefCell<Vec<gtk::CheckButton>>,
     pub disk_note: gtk::Label,
@@ -109,14 +122,17 @@ fn page_box(title: &str, intro: &str) -> (gtk::Box, gtk::Box) {
         .vexpand(true)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .build();
-    let clamp = adw::Clamp::builder().maximum_size(640).build();
+    let clamp = adw::Clamp::builder().maximum_size(760).build();
+    // Centred on the page: the short pages (Welcome, Keyboard, Region) sat at
+    // the top of a mostly empty window (Kyle, Dec 2).
     let inner = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(18)
-        .margin_top(24)
-        .margin_bottom(24)
-        .margin_start(12)
-        .margin_end(12)
+        .spacing(24)
+        .valign(gtk::Align::Center)
+        .margin_top(36)
+        .margin_bottom(36)
+        .margin_start(24)
+        .margin_end(24)
         .build();
     inner.append(&label(title, &["title-1"]));
     if !intro.is_empty() {
@@ -171,6 +187,13 @@ pub fn build(app: &adw::Application, backend: Backend) -> Rc<Ui> {
 
     // --- Welcome
     let (welcome, w) = page_box("Welcome to Gimbal OS", "");
+    let welcome_icon = gtk::Image::builder()
+        .icon_name("system-software-install-symbolic")
+        .pixel_size(96)
+        .halign(gtk::Align::Start)
+        .build();
+    welcome_icon.add_css_class("accent");
+    w.prepend(&welcome_icon);
     w.append(&label(
         "You can try Gimbal OS from this USB stick without changing anything on this computer, or install it now.",
         &[],
@@ -221,21 +244,40 @@ pub fn build(app: &adw::Application, backend: Backend) -> Rc<Ui> {
     ));
 
     // --- Network
-    let (network_page, n) = page_box("Internet", "");
-    let network_status = adw::StatusPage::builder()
-        .icon_name("network-wireless-offline-symbolic")
-        .title("Connect to the internet")
-        .description(
-            "Gimbal OS downloads itself while it installs. Join a Wi-Fi network from the network menu in the top bar, or plug in a network cable, then check again.",
-        )
-        .build();
-    let recheck = gtk::Button::builder()
-        .label("Check again")
+    let (network_page, n) = page_box(
+        "Connect to the internet",
+        "Gimbal OS downloads itself while it installs. Choose a Wi-Fi network, or plug in a network cable.",
+    );
+    let wifi_note = label("Looking for Wi-Fi networks…", &[]);
+    n.append(&wifi_note);
+    let wifi_list = gtk::ListBox::new();
+    wifi_list.add_css_class("boxed-list");
+    wifi_list.set_selection_mode(gtk::SelectionMode::None);
+    wifi_list.set_visible(false);
+    n.append(&wifi_list);
+    let network_buttons = gtk::Box::builder()
+        .spacing(12)
         .halign(gtk::Align::Center)
         .build();
+    let wifi_on = gtk::Button::builder()
+        .label("Turn Wi-Fi on")
+        .visible(false)
+        .build();
+    wifi_on.add_css_class("suggested-action");
+    wifi_on.add_css_class("pill");
+    let rescan = gtk::Button::builder().label("Scan again").build();
+    rescan.add_css_class("pill");
+    let recheck = gtk::Button::builder()
+        .label("Check the cable again")
+        .build();
     recheck.add_css_class("pill");
-    network_status.set_child(Some(&recheck));
-    n.append(&network_status);
+    network_buttons.append(&wifi_on);
+    network_buttons.append(&rescan);
+    network_buttons.append(&recheck);
+    n.append(&network_buttons);
+    let probe_note = label("", &["error"]);
+    probe_note.set_visible(false);
+    n.append(&probe_note);
 
     // --- Disk
     let (disk_page, d) = page_box(
@@ -456,11 +498,18 @@ pub fn build(app: &adw::Application, backend: Backend) -> Rc<Ui> {
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Install Gimbal OS")
-        .default_width(820)
-        .default_height(680)
+        .default_width(980)
+        .default_height(760)
         .content(&toolbar)
         .build();
+    window.add_css_class("gimbal-installer");
+    add_style(&window);
 
+    let wifi_source = match (&backend.fake_wifi, backend.pkexec) {
+        (Some(path), _) => wifi::Source::Fake(path.into()),
+        (None, true) => wifi::Source::NetworkManager,
+        (None, false) => wifi::Source::Nothing,
+    };
     let ui = Rc::new(Ui {
         window,
         stack,
@@ -470,8 +519,13 @@ pub fn build(app: &adw::Application, backend: Backend) -> Rc<Ui> {
         try_button,
         install_button,
         keyboard,
-        network_status,
+        wifi_note,
+        wifi_list,
+        rescan,
+        wifi_on,
         recheck,
+        probe_note,
+        wifi_dialog: RefCell::new(None),
         disks,
         disk_checks: RefCell::new(Vec::new()),
         disk_note,
@@ -509,6 +563,10 @@ pub fn build(app: &adw::Application, backend: Backend) -> Rc<Ui> {
             timezones,
             locales,
             disk_choices: Vec::new(),
+            wifi: wifi_source,
+            networks: Vec::new(),
+            scanning: false,
+            connecting: false,
             install: None,
             state: InstallState::default(),
             username_edited: false,
@@ -534,6 +592,23 @@ fn connect(ui: &Rc<Ui>) {
     ui.next.connect_clicked(move |_| go(&u, 1));
     let u = ui.clone();
     ui.recheck.connect_clicked(move |_| start_probe(&u));
+    let u = ui.clone();
+    ui.rescan.connect_clicked(move |_| start_scan(&u, true));
+    let u = ui.clone();
+    ui.wifi_on.connect_clicked(move |_| {
+        let u = u.clone();
+        let source = u.model.borrow().wifi.clone();
+        glib::spawn_future_local(async move {
+            if let Err(e) = wifi::turn_on(&source).await {
+                u.wifi_note
+                    .set_label(&format!("Couldn't turn Wi-Fi on: {e}"));
+                return;
+            }
+            // NetworkManager needs a moment to bring the card up.
+            glib::timeout_future(std::time::Duration::from_secs(2)).await;
+            start_scan(&u, true);
+        });
+    });
     let u = ui.clone();
     ui.keyboard
         .connect_selected_notify(move |_| set_live_layout(&u));
@@ -702,6 +777,9 @@ pub fn show_page(ui: &Rc<Ui>, name: &str) {
     if name == "disk" {
         fill_disks(ui);
     }
+    if name == "network" {
+        start_scan(ui, true);
+    }
     ui.stack.set_visible_child_name(name);
     refresh(ui);
 }
@@ -858,19 +936,20 @@ fn start_probe(ui: &Rc<Ui>) {
         if let Some(s) = suggested {
             u.profile.set_selected(if s == "laptop" { 0 } else { 1 });
         }
+        u.probe_note.set_visible(err.is_some());
         if let Some(e) = err {
-            u.network_status
-                .set_icon_name(Some("dialog-warning-symbolic"));
-            u.network_status.set_title("Couldn't check this computer");
-            u.network_status
-                .set_description(Some(&glib::markup_escape_text(&e)));
-        } else {
-            u.network_status
-                .set_icon_name(Some("network-wireless-offline-symbolic"));
-            u.network_status.set_title("Connect to the internet");
+            u.probe_note
+                .set_label(&format!("Couldn't check this computer: {e}"));
         }
-        if current(&u) == "network" && online(&u) {
-            go(&u, 1);
+        if current(&u) == "network" {
+            if online(&u) {
+                go(&u, 1);
+            } else if let Some(n) = u.model.borrow().networks.iter().find(|n| n.connected) {
+                u.wifi_note.set_label(&format!(
+                    "Connected to “{}”, but the internet isn't reachable yet. Check again in a moment.",
+                    n.name
+                ));
+            }
         }
         fill_disks(&u);
         refresh(&u);
@@ -1177,6 +1256,183 @@ fn save_log(ui: &Rc<Ui>) {
                 gio::FileCreateFlags::REPLACE_DESTINATION,
                 gio::Cancellable::NONE,
             );
+        }
+    });
+}
+
+/// The installer's own look: larger text (Kyle, Dec 2: "the text is small"),
+/// and a see-through window that Mango blurs behind (config.conf `blur=1`),
+/// like Gimbal Files and Gimbal Text at their default 85% opacity.
+/// libadwaita's title and caption sizes are relative, so they grow with the
+/// window's font size (libadwaita 1.9.1 src/stylesheet/widgets/_labels.scss).
+pub const STYLE: &str = "
+window.gimbal-installer { font-size: 125%; }
+window.gimbal-installer.background { background-color: alpha(@window_bg_color, 0.85); }
+window.gimbal-installer headerbar,
+window.gimbal-installer actionbar > revealer > box { background: transparent; box-shadow: none; }
+window.gimbal-installer .boxed-list { background-color: alpha(@card_bg_color, 0.7); }
+window.gimbal-installer row { min-height: 56px; }
+";
+
+fn add_style(window: &adw::ApplicationWindow) {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(STYLE);
+    gtk::style_context_add_provider_for_display(
+        &gtk::prelude::WidgetExt::display(window),
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
+
+/// Looks for Wi-Fi networks and fills the Internet page's list.
+pub fn start_scan(ui: &Rc<Ui>, rescan: bool) {
+    {
+        let mut m = ui.model.borrow_mut();
+        if m.scanning || m.connecting {
+            return;
+        }
+        m.scanning = true;
+    }
+    ui.rescan.set_sensitive(false);
+    if ui.model.borrow().networks.is_empty() {
+        ui.wifi_note.set_label("Looking for Wi-Fi networks…");
+    }
+    let u = ui.clone();
+    let source = ui.model.borrow().wifi.clone();
+    glib::spawn_future_local(async move {
+        let result = wifi::scan(&source, rescan).await;
+        u.model.borrow_mut().scanning = false;
+        u.rescan.set_sensitive(true);
+        match result {
+            Ok(scan) => fill_wifi(&u, scan),
+            Err(e) => {
+                u.wifi_note
+                    .set_label(&format!("Couldn't look for Wi-Fi networks: {e}"));
+            }
+        }
+    });
+}
+
+fn fill_wifi(ui: &Rc<Ui>, scan: wifi::Scan) {
+    while let Some(row) = ui.wifi_list.first_child() {
+        ui.wifi_list.remove(&row);
+    }
+    ui.wifi_on.set_visible(scan.radio_off);
+    ui.rescan.set_visible(!scan.radio_off && !scan.no_device);
+    ui.wifi_list.set_visible(!scan.networks.is_empty());
+    let note = if scan.radio_off {
+        "Wi-Fi is off.".to_string()
+    } else if scan.no_device {
+        "This computer has no Wi-Fi. Plug in a network cable, then check again.".to_string()
+    } else if scan.networks.is_empty() {
+        "No Wi-Fi networks found. Scan again, or plug in a network cable.".to_string()
+    } else {
+        "Choose a network.".to_string()
+    };
+    ui.wifi_note.set_label(&note);
+    for network in &scan.networks {
+        let row = adw::ActionRow::builder()
+            .title(network.name.as_str())
+            .subtitle(wifi_core::subtitle(network))
+            .use_markup(false)
+            .build();
+        row.add_prefix(&gtk::Image::from_icon_name(wifi_core::signal_icon(
+            network.strength,
+        )));
+        if network.connected {
+            row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
+        } else if network.security.needs_password() {
+            row.add_suffix(&gtk::Image::from_icon_name("changes-prevent-symbolic"));
+        }
+        let usable = network.security.supported() && !network.connected;
+        row.set_activatable(usable);
+        if usable {
+            let u = ui.clone();
+            let n = network.clone();
+            row.connect_activated(move |_| choose_network(&u, &n));
+        }
+        ui.wifi_list.append(&row);
+    }
+    ui.model.borrow_mut().networks = scan.networks;
+}
+
+fn choose_network(ui: &Rc<Ui>, network: &Network) {
+    if !network.security.needs_password() {
+        join_network(ui, network.clone(), String::new());
+        return;
+    }
+    let dialog = adw::AlertDialog::builder()
+        .heading(format!("Connect to “{}”", network.name))
+        .body("Type the Wi-Fi password.")
+        .default_response("connect")
+        .close_response("cancel")
+        .build();
+    let entry = adw::PasswordEntryRow::builder()
+        .title("Password")
+        .activates_default(true)
+        .build();
+    let list = gtk::ListBox::new();
+    list.add_css_class("boxed-list");
+    list.set_selection_mode(gtk::SelectionMode::None);
+    list.append(&entry);
+    dialog.set_extra_child(Some(&list));
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("connect", "Connect");
+    dialog.set_response_appearance("connect", adw::ResponseAppearance::Suggested);
+    dialog.set_response_enabled("connect", false);
+    let d = dialog.clone();
+    entry.connect_changed(move |e| {
+        d.set_response_enabled("connect", wifi_core::check_password(&e.text()).is_ok());
+    });
+    let u = ui.clone();
+    let n = network.clone();
+    dialog.connect_response(None, move |_, response| {
+        if response == "connect" {
+            let password = entry.text().to_string();
+            // Only the D-Bus call keeps the password from here on.
+            entry.set_text("");
+            join_network(&u, n.clone(), password);
+        }
+    });
+    dialog.present(Some(&ui.window));
+    *ui.wifi_dialog.borrow_mut() = Some(dialog);
+}
+
+fn join_network(ui: &Rc<Ui>, network: Network, password: String) {
+    ui.model.borrow_mut().connecting = true;
+    ui.wifi_list.set_sensitive(false);
+    ui.rescan.set_sensitive(false);
+    ui.wifi_note
+        .set_label(&format!("Connecting to “{}”…", network.name));
+    let u = ui.clone();
+    let source = ui.model.borrow().wifi.clone();
+    glib::spawn_future_local(async move {
+        let result = wifi::connect(&source, &network, &password).await;
+        drop(password);
+        u.model.borrow_mut().connecting = false;
+        u.wifi_list.set_sensitive(true);
+        u.rescan.set_sensitive(true);
+        match result {
+            Ok(()) => {
+                u.wifi_note.set_label(&format!(
+                    "Connected to “{}”. Checking the internet…",
+                    network.name
+                ));
+                if let Some(n) = u
+                    .model
+                    .borrow_mut()
+                    .networks
+                    .iter_mut()
+                    .find(|n| n.name == network.name)
+                {
+                    n.connected = true;
+                }
+                start_probe(&u);
+            }
+            Err(e) => {
+                u.wifi_note.set_label(&e);
+                start_scan(&u, false);
+            }
         }
     });
 }
