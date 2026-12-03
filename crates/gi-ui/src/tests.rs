@@ -365,3 +365,27 @@ fn the_installing_page_shows_steps_progress_and_the_app_building() {
             .contains("mkfs.fat")
     );
 }
+
+#[gtk::test]
+fn searches_match_anywhere_so_workman_is_found() {
+    let dir = scratch("search");
+    let ui = window(fake(&dir, &[]));
+    for row in [&ui.keyboard, &ui.timezone, &ui.locale] {
+        assert!(row.enables_search());
+        assert_eq!(
+            row.search_match_mode(),
+            gtk::StringFilterMatchMode::Substring
+        );
+    }
+    // The real list (this host's evdev.lst) has Workman, and US QWERTY
+    // stays the default after sorting.
+    let m = ui.model.borrow();
+    if m.keyboards.len() > 1 {
+        assert!(m.keyboards.iter().any(|l| l.variant == "workman"));
+        let chosen = &m.keyboards[ui.keyboard.selected() as usize];
+        assert_eq!(
+            (chosen.layout.as_str(), chosen.variant.as_str()),
+            ("us", "")
+        );
+    }
+}

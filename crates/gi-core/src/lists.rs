@@ -12,7 +12,8 @@ pub struct Layout {
     pub description: String,
 }
 
-/// Every layout and variant in evdev.lst, as one list a person can search:
+/// Every layout and variant in evdev.lst, as one list a person can search,
+/// sorted by name so a variant sits next to its language: "English (UK)",
 /// "English (US)", "English (Workman)", ...
 pub fn parse_keyboards(evdev_lst: &str) -> Vec<Layout> {
     let mut out = Vec::new();
@@ -48,6 +49,8 @@ pub fn parse_keyboards(evdev_lst: &str) -> Vec<Layout> {
             _ => {}
         }
     }
+    out.sort_by_key(|l| l.description.to_lowercase());
+    out.dedup();
     out
 }
 
@@ -247,8 +250,19 @@ mod tests {
     fn keyboards_include_layouts_and_variants() {
         let k = parse_keyboards(EVDEV);
         assert_eq!(k.len(), 5);
+        let names: Vec<&str> = k.iter().map(|l| l.description.as_str()).collect();
         assert_eq!(
-            k[0],
+            names,
+            [
+                "English (UK)",
+                "English (US)",
+                "English (Workman)",
+                "German",
+                "German (no dead keys)"
+            ]
+        );
+        assert_eq!(
+            k[1],
             Layout {
                 layout: "us".into(),
                 variant: String::new(),

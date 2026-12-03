@@ -142,6 +142,9 @@ fn string_list(items: impl IntoIterator<Item = String>) -> gtk::StringList {
 
 fn searchable(row: &adw::ComboRow) {
     row.set_enable_search(true);
+    // Match anywhere: "Workman" finds "English (Workman)", "London" finds
+    // "Europe/London". The default matches only from the start.
+    row.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
     row.set_expression(Some(gtk::PropertyExpression::new(
         gtk::StringObject::static_type(),
         None::<gtk::Expression>,
