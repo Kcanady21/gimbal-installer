@@ -301,8 +301,8 @@ pub fn build(app: &adw::Application, backend: Backend) -> Rc<Ui> {
     profile.set_model(Some(&gtk::StringList::new(&["Laptop", "Desktop"])));
     options.add(&profile);
     let snapshots = adw::SwitchRow::builder()
-        .title("Daily snapshots of your files")
-        .subtitle("Get back a deleted file or an earlier version of it. Kept for a month on the same disk.")
+        .title("Snapshots of your files")
+        .subtitle("Get back a deleted file or an earlier version of it. Hourly for a day, then daily and weekly, on the same disk.")
         .active(false)
         .build();
     options.add(&snapshots);
@@ -1085,7 +1085,7 @@ fn fill_summary(ui: &Rc<Ui>) {
         (
             "Snapshots",
             if a.snapshots {
-                "Daily".into()
+                "On: hourly, daily and weekly".into()
             } else {
                 "Off".to_string()
             },
